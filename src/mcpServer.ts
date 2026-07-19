@@ -1,16 +1,28 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { execute, getStatus } from "./workflow.js";
-const server = new Server({ name: "langchain-workflow-blueprint", version: "1.0.0" }, { capabilities: { tools: { } } });
-server.setRequestHandler("tools/list", async () => ({
+import { run } from "./workflow.js";
+
+export const server = new Server(
+  { name: "langchain-workflow-blueprint", version: "1.0.0" },
+  { capabilities: { tools: {} } }
+);
+
+server.setRequestHandler("list_tools", async () => ({
   tools: [
-    { name: "execute", description: "Execute workflow: LangChain workflow blueprint", inputSchema: { type: "object", properties: { input: { type: "object" }, params: { type: "object" } }, required: ["input"] } },
-    { name: "status", description: "Get workflow execution status", inputSchema: { type: "object", properties: { executionId: { type: "string" } } } }
-  ]
+    {
+      name: "run_research",
+      description: "Run a research-and-draft workflow (LangChain-style steps)",
+      inputSchema: { type: "object", properties: {          question: { type: "string", description: "Research question" },
+          depth: { type: "number", description: "Number of research rounds" },
+      }, required: ["question"] },
+    },
+  ],
 }));
-server.setRequestHandler("tools/call", async (req) => {
-  const { name, arguments: args } = req.params;
-  if (name === "execute") return { content: [{ type: "text", text: JSON.stringify(await execute(args.input, args.params)) }] };
-  if (name === "status") return { content: [{ type: "text", text: JSON.stringify(await getStatus(args.executionId)) }] };
-  throw new Error("Unknown tool: " + name);
+
+server.setRequestHandler("call_tool", async (request) => {
+  const { name, arguments: args } = request.params;
+  if (name === "run_research") {
+    const result = await run(args);
+    return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+  }
+  throw new Error("Unknown tool");
 });
-export { server };
