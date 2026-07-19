@@ -1,29 +1,8 @@
-const executions: Record<string, any> = {};
+import { research, draft, review } from "./activities/index.js";
 
-export async function execute(input: any, params: any = {}): Promise<any> {
-  const id = "wf-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
-  const result = {
-    executionId: id,
-    workflow: "langchain-workflow-blueprint",
-    status: "completed",
-    steps: [
-      { name: "validate", status: "passed", duration: 120 },
-      { name: "process", status: "passed", duration: 350 },
-      { name: "output", status: "passed", duration: 80 }
-    ],
-    input,
-    output: { result: "Workflow output for " + JSON.stringify(input), params },
-    duration: 550,
-    timestamp: new Date().toISOString()
-  };
-  executions[id] = result;
-  return result;
-}
-
-export async function getStatus(executionId?: string): Promise<any> {
-  if (executionId && executions[executionId]) return executions[executionId];
-  return {
-    active: Object.keys(executions).length,
-    recent: Object.values(executions).slice(-5)
-  };
+export async function run(args: any): Promise<any> {
+  const ctx = await research(args.question, Number(args.depth) || 2);
+  const answer = await draft(args.question, ctx);
+  const improvements = await review(answer);
+  return { configured: configured(), question: args.question, answer, improvements };
 }
