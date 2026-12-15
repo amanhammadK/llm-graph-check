@@ -1,0 +1,77 @@
+{
+  "name": "parallel_research_agent",
+  "entry": "plan",
+  "initial_state": ["user_query"],
+  "state_schema": {
+    "user_query": {"type": "str", "required": true},
+    "subqueries": "list[str]",
+    "web_notes": "list[str]",
+    "doc_notes": "list[str]",
+    "synthesis": "str"
+  },
+  "nodes": [
+    {
+      "id": "plan",
+      "kind": "llm",
+      "reads": ["user_query"],
+      "writes": ["subqueries"],
+      "timeout_seconds": 15
+    },
+    {
+      "id": "dispatch",
+      "kind": "fan_out",
+      "reads": ["subqueries"],
+      "join_id": "synthesize"
+    },
+    {
+      "id": "web_search",
+      "kind": "tool",
+      "reads": ["subqueries"],
+      "writes": ["web_notes"],
+      "timeout_seconds": 20
+    },
+    {
+      "id": "doc_search",
+      "kind": "tool",
+      "reads": ["subqueries"],
+      "writes": ["doc_notes"],
+      "timeout_seconds": 20
+    },
+    {
+      "id": "synthesize",
+      "kind": "join",
+      "reads": ["web_notes", "doc_notes"],
+      "writes": ["synthesis"],
+      "expected_branches": 2,
+      "max_iterations": 3
+    },
+    {
+      "id": "review",
+      "kind": "router",
+      "reads": ["synthesis"]
+    },
+    {
+      "id": "done",
+      "kind": "terminal",
+      "reads": ["synthesis"]
+    },
+    {
+      "id": "fallback",
+      "kind": "fallback",
+      "terminal": true
+    }
+  ],
+  "edges": [
+    {"source": "plan", "target": "dispatch"},
+    {"source": "plan", "target": "fallback", "kind": "fallback"},
+    {"source": "dispatch", "target": "web_search", "kind": "parallel", "branch": "web"},
+    {"source": "dispatch", "target": "doc_search", "kind": "parallel", "branch": "docs"},
+    {"source": "web_search", "target": "synthesize"},
+    {"source": "web_search", "target": "fallback", "kind": "fallback"},
+    {"source": "doc_search", "target": "synthesize"},
+    {"source": "doc_search", "target": "fallback", "kind": "fallback"},
+    {"source": "synthesize", "target": "review"},
+    {"source": "review", "target": "synthesize", "kind": "conditional", "condition": "revise"},
+    {"source": "review", "target": "done", "kind": "exit", "condition": "approved"}
+  ]
+}

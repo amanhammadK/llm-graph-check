@@ -1,12 +1,16 @@
-node_modules/
-dist/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
 build/
-.env
-*.log
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
 .DS_Store
-coverage/
-.next/
-.cache/
-temp/
-tmp/
-# ci-trigger
+Thumbs.db

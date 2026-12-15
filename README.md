@@ -1,197 +1,160 @@
-# LangChain Workflow Blueprint
+# llm-graph-check
 
-[![License: Commercial](https://img.shields.io/badge/License-Commercial-red.svg)](LICENSE)
-[![Node.js 18+](https://img.shields.io/badge/Node.js-18+-green.svg)](https://nodejs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.3+-blue.svg)](https://www.typescriptlang.org/)
-[![MCP Compatible](https://img.shields.io/badge/MCP-Compatible-green.svg)](https://modelcontextprotocol.io/)
+Static DAG and state-machine verifier for AI agent workflows. `llm-graph-check` parses declarative workflow specifications (JSON, TOML, or Python AST builder scripts without executing user code) and verifies structural soundness, loop termination bounds, shared-state dataflow, fallback coverage, and parallel fan-out/join topology before deployment.
 
-A LangChain-style research → draft → review pipeline implemented as plain async steps. Runs without the LangChain dependency while maintaining the same composable workflow shape. Exposed as an MCP server for AI-assisted research workflows.
-
-## Features
-
-- **Topic Decomposition** — Automatically breaks research questions into sub-questions with key term extraction
-- **Source Credibility Scoring** — Evaluates sources based on domain authority, citations, technical depth, and content quality
-- **Iterative Research** — Configurable depth (1–3 rounds) with accumulating context for comprehensive coverage
-- **Synthesis Engine** — Combines findings from multiple sources with conflict detection
-- **Citation Tracking** — Automatic bibliography generation with credibility scores
-- **Draft Generation** — LLM-powered technical writing from synthesized research
-- **Review Pipeline** — AI-powered editorial review with improvement suggestions
-- **MCP Server** — Seamless integration with AI assistants and research tools
+Zero third-party runtime dependencies. Runs on Python 3.10+ using only the standard library.
 
 ## Architecture
 
 ```
-langchain-workflow-blueprint/
-├── src/
-│   ├── core.ts            # Topic decomposition, source scoring, synthesis
-│   ├── workflow.ts        # Pipeline orchestration (research → draft → review)
-│   ├── activities/
-│   │   ├── index.ts       # Activity implementations (research, draft, review)
-│   │   └── llm.ts         # LLM integration
-│   ├── llm.ts             # OpenAI API client
-│   ├── mcpServer.ts       # MCP tool definitions and routing
-│   └── index.ts           # Express server with SSE transport
-├── app/                   # Web interface (if applicable)
-├── tests/
-├── Dockerfile
-└── tsconfig.json
+  Workflow Spec (.json / .toml / .py AST)
+                    |
+                    v
+            +---------------+
+            |    Parsers    |  (JSON, TOML 3.10+ compat, safe Python AST)
+            +---------------+
+                    |
+                    v
+          +-------------------+
+          |   WorkflowGraph   |  (Nodes, Edges, State Schema, Initial State)
+          +-------------------+
+                    |
+        +-----------+-----------+
+        |                       |
+        v                       v
++---------------+      +------------------+
+|   Verifier    |      | Diagram Exporter |
+|  - Tarjan SCC |      |  - Mermaid TD    |
+|  - Dataflow   |      |  - Graphviz DOT  |
+|  - Fanout/Join|      |  - Diagnostics   |
+|  - Fallbacks  |      +------------------+
++---------------+
+        |
+        v
+  Text / JSON Report (exit 0 pass, 1 fail, 2 parse error)
 ```
 
-### Workflow Pipeline
+## Checks Implemented
 
-```
-┌──────────────┐    ┌──────────────┐    ┌──────────────┐
-│   Research   │ →  │    Draft     │ →  │    Review    │
-│   (Multi-    │    │   (LLM)     │    │   (LLM)     │
-│    Round)    │    │              │    │              │
-└──────────────┘    └──────────────┘    └──────────────┘
-       ↑                    ↑                    │
-       └────────────────────┴────────────────────┘
-                    Iterative Refinement
-```
+| Rule | Default Severity | Description |
+| --- | --- | --- |
+| `LGC001` | error | Missing entry node or edge referencing undefined node (with closest-match typo hint) |
+| `LGC002` | warning | Duplicate edge definition |
+| `LGC010` | error | Unreachable node not connected from workflow entry |
+| `LGC020` | error | Dead-end non-terminal node with no outgoing edges |
+| `LGC021` | warning | Reachable node that cannot reach any terminal state |
+| `LGC030` | error | Unbounded cycle with no exit edge or terminal state (Tarjan SCC) |
+| `LGC031` | error | Cycle with exit path but missing `max_iterations` guard (residual SCC check) |
+| `LGC032` | error | Invalid `max_iterations` value (`<= 0`) |
+| `LGC040` | error | Undeclared state schema key read/write with Levenshtein typo suggestion |
+| `LGC041` | error | State key read before being written on any reachable path |
+| `LGC042` | warning | State key may be read before write on at least one path (includes witness path) |
+| `LGC050` | warning | Missing error/fallback edge on fallible (`llm` or `tool`) node |
+| `LGC051` | warning | Missing timeout/fallback edge on node with `timeout_seconds` configured |
+| `LGC060` | warning | Fan-out node defines fewer than 2 parallel branches |
+| `LGC061` | error | Fan-out `join_id` points to a missing or non-join node |
+| `LGC062` | error | Parallel fan-out branch misses or bypasses its join node |
+| `LGC063` | error | Join node incoming branch count does not match `expected_branches` (or `< 2`) |
 
 ## Installation
 
-### Prerequisites
-
-- Node.js 18+
-- npm
-
-### Setup
-
 ```bash
-# Clone the repository
-git clone <repository-url>
-cd langchain-workflow-blueprint
-
-# Install dependencies
-npm install
-
-# Copy environment configuration
-cp .env.example .env
-# Edit .env with your credentials
+pip install git+https://github.com/amanhammadK/llm-graph-check.git
 ```
 
-### Docker
+For local development:
 
 ```bash
-docker build -t langchain-workflow-blueprint .
-docker run -p 8080:8080 --env-file .env langchain-workflow-blueprint
+git clone https://github.com/amanhammadK/llm-graph-check.git
+cd llm-graph-check
+pip install -e ".[dev]"
 ```
 
 ## Usage
 
-### Start the Server
+### Verify a workflow
 
 ```bash
-npm run dev
-# or
-npm start
+llm-graph-check check examples/research_agent.json
 ```
 
-The server starts on port `8080` by default.
+Sample output:
 
-### Health Check
+```text
+llm-graph-check: PASS (parallel_research_agent [json])
+Source: examples/research_agent.json
+Graph: 8 nodes, 11 edges, 1 cycle(s), 1 verified fan-out pair(s)
+Diagnostics: 0 errors, 0 warnings
+```
+
+### Verify a Python LangGraph-style module statically (no code execution)
 
 ```bash
-curl http://localhost:8080/health
+llm-graph-check check examples/support_agent.py --strict
 ```
 
-### MCP Integration
-
-Connect via SSE:
-
-- **SSE Endpoint:** `http://localhost:8080/sse`
-- **Message Endpoint:** `http://localhost:8080/message`
-
-## API
-
-### MCP Tools
-
-#### `run_research`
-
-Runs a complete research-and-draft workflow with configurable depth.
-
-**Parameters:**
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `question` | string | Yes | Research question or topic |
-| `depth` | number | No | Research rounds: 1 (shallow), 2 (default), 3 (deep) |
-
-**Response:**
-
-```json
-{
-  "status": "completed",
-  "question": "What are the best practices for microservices architecture?",
-  "answer": "Microservices architecture best practices include...",
-  "improvements": [
-    "Add specific examples of service mesh implementations",
-    "Include case studies from production environments"
-  ],
-  "configured": true
-}
-```
-
-## Research Depth Configuration
-
-| Depth | Max Sub-Questions | Sources per Question | Max Synthesis Length |
-|-------|-------------------|---------------------|---------------------|
-| 1 (Shallow) | 3 | 2 | 500 chars |
-| 2 (Default) | 5 | 3 | 1000 chars |
-| 3 (Deep) | 8 | 4 | 2000 chars |
-
-## Source Credibility Scoring
-
-### Domain Authority Tiers
-
-| Tier | Domains | Score Modifier |
-|------|---------|----------------|
-| High | arxiv.org, nature.com, ieee.org, .gov, .edu | +30 |
-| Medium | wikipedia.org, medium.com, dev.to | +15 |
-| Low | reddit.com, quora.com | -20 |
-
-### Quality Factors
-
-| Factor | Effect |
-|--------|--------|
-| 5+ citations | +15 |
-| Technical terminology | +10 |
-| Comprehensive content (5000+ chars) | +5 |
-| Heavy hedging language | -5 |
-| Very short content (<200 chars) | -10 |
-
-## Topic Decomposition
-
-The system automatically generates sub-questions based on key terms:
-
-```
-Input: "What are the best practices for microservices architecture?"
-
-Generated Sub-Questions:
-1. What is the definition and scope of microservices?
-2. How does microservices relate to architecture?
-3. What are the current developments in microservices architecture?
-4. What are the challenges and limitations of microservices?
-5. What are best practices for microservices?
-```
-
-## Environment Variables
-
-| Variable | Required | Default | Description |
-|----------|----------|---------|-------------|
-| `PORT` | No | `8080` | Server port |
-| `OPENAI_API_KEY` | Yes | — | OpenAI API key for research and drafting |
-| `OPENAI_BASE_URL` | No | `https://api.openai.com/v1` | OpenAI API base URL |
-| `OPENAI_MODEL` | No | `gpt-4o-mini` | OpenAI model for generation |
-
-## Testing
+### Emit structured JSON diagnostics in CI
 
 ```bash
-npm test
+llm-graph-check check workflow.toml --output json --strict-fallbacks
+```
+
+Sample failure output (text mode):
+
+```text
+llm-graph-check: FAIL (triage_agent [json])
+Source: triage_agent.json
+Graph: 5 nodes, 5 edges, 1 cycle(s), 0 verified fan-out pair(s)
+
+  ERROR   [LGC031] Cycle [critique, draft] has an exit path but no max_iterations guard.
+          hint: Set max_iterations on a node or back-edge in [critique, draft].
+  ERROR   [LGC040] Node 'critique' reads undeclared state key 'drft_text'.
+          hint: Did you mean 'draft_text'?
+  WARNING [LGC050] Fallible llm node 'draft' has no error or fallback edge.
+          hint: Add an outgoing edge with kind='error' or kind='fallback' from 'draft'.
+
+Summary: 2 error(s), 1 warning(s), 0 info
+```
+
+### Export Mermaid or Graphviz DOT diagrams
+
+```bash
+llm-graph-check export examples/research_agent.json --to mermaid --annotate
+llm-graph-check export examples/research_agent.json --to dot --annotate --out graph.dot
+```
+
+## CLI Reference
+
+| Command | Flags | Description |
+| --- | --- | --- |
+| `llm-graph-check check <path>` | `--format auto\|json\|toml\|python`, `--output text\|json`, `--strict`, `--strict-fallbacks`, `--disable RULE`, `--out FILE` | Run static verification. Exits `0` on pass, `1` on failed checks, `2` on parse/IO errors. |
+| `llm-graph-check export <path>` | `--to mermaid\|dot`, `--format ...`, `--annotate`, `--strict-fallbacks`, `--out FILE` | Render Mermaid or Graphviz DOT diagram, optionally highlighting diagnostic findings. |
+| `llm-graph-check inspect <path>` | `--format ...`, `--output text\|json` | Print the normalized workflow graph IR (nodes, edges, inferred reads/writes, state schema). |
+| `llm-graph-check rules` | `--output text\|json` | List all built-in rule IDs and default severities. |
+
+## Python API
+
+```python
+from llm_graph_check import AnalyzerConfig, export_mermaid, load_graph_file, verify_graph
+
+graph = load_graph_file("examples/research_agent.json")
+report = verify_graph(graph, AnalyzerConfig(strict_fallbacks=True))
+
+if not report.passed():
+    for diag in report.diagnostics:
+        print(diag.rule_id, diag.severity.value, diag.message)
+
+diagram = export_mermaid(graph, report=report)
+```
+
+## Development
+
+```bash
+ruff format --check src tests
+ruff check src tests
+pytest -q
 ```
 
 ## License
 
-MIT License. See [LICENSE](LICENSE) for details.
+MIT License. Copyright (c) 2026 Aman Hammad.
